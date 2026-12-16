@@ -142,4 +142,12 @@ describe('Environment Validation (Fail-Fast)', () => {
     });
     expect(withGoogle.GOOGLE_CLIENT_ID).toBe('123456-abc.apps.googleusercontent.com');
   });
+
+  it('should default REDIS_URL when omitted for managed PaaS setups', () => {
+    const withoutRedis = { ...validConfig };
+    delete (withoutRedis as Record<string, unknown>)['REDIS_URL'];
+
+    const result = validateEnv(withoutRedis);
+    expect(result.REDIS_URL).toBe('redis://localhost:6379');
+  });
 });

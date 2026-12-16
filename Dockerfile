@@ -19,6 +19,7 @@ COPY src ./src
 
 RUN npm run build
 RUN npm prune --omit=dev
+RUN npm install --prefix /opt/prisma-cli --no-save prisma@5.22.0 && npm cache clean --force
 
 # ==============================================================================
 # Stage 2: Production Runner (Non-root least privilege + minimal OS dependencies)
@@ -34,6 +35,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl curl ca
 
 COPY --from=builder --chown=node:node /app/package.json ./package.json
 COPY --from=builder --chown=node:node /app/node_modules ./node_modules
+COPY --from=builder --chown=node:node /opt/prisma-cli /opt/prisma-cli
 COPY --from=builder --chown=node:node /app/dist ./dist
 COPY --from=builder --chown=node:node /app/prisma ./prisma
 
@@ -42,6 +44,6 @@ USER node
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD node -e "fetch('http://localhost:3000/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "const port = process.env.PORT || 3000; fetch('http://localhost:' + port + '/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
-CMD ["node", "dist/src/main.js"]
+CMD ["sh", "-c", "if [ \"$PRISMA_AUTO_PUSH\" = \"true\" ]; then /opt/prisma-cli/node_modules/.bin/prisma db push --skip-generate; fi && exec node dist/src/main.js"]

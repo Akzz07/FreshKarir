@@ -45,9 +45,9 @@ export class EnvironmentVariables {
   @IsNotEmpty({ message: 'DATABASE_URL is required' })
   DATABASE_URL!: string;
 
+  @IsOptional()
   @IsString({ message: 'REDIS_URL must be a string' })
-  @IsNotEmpty({ message: 'REDIS_URL is required' })
-  REDIS_URL!: string;
+  REDIS_URL: string = 'redis://localhost:6379';
 
   @IsString({ message: 'JWT_ACCESS_SECRET must be a string' })
   @IsNotEmpty({ message: 'JWT_ACCESS_SECRET is required' })
