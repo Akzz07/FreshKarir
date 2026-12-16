@@ -1,0 +1,944 @@
+// FreshCareer Enterprise Database Architecture
+// Big Tech Modular Monolith Specification - PostgreSQL 16+
+// Target: Production-ready ACID, strict typing, auditability, and provenance tracking.
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["relationJoins"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// ENUMS (10 Core Domains)
+// ==========================================
+
+enum UserRole {
+  CANDIDATE
+  ADMIN
+  SUPER_ADMIN
+  SYSTEM
+}
+
+enum UserStatus {
+  PENDING_VERIFICATION
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum AuthProvider {
+  LOCAL
+  GOOGLE
+  GITHUB
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  INTERNSHIP
+  FREELANCE
+}
+
+enum SkillCategory {
+  TECHNICAL
+  SOFT_SKILL
+  LANGUAGE
+  TOOL
+}
+
+enum ProficiencyLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+  EXPERT
+}
+
+enum ResumeStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum CvUploadStatus {
+  UPLOADED
+  PROCESSING
+  PARSED
+  ANALYZED
+  FAILED
+}
+
+enum MatchDecision {
+  STRONG_APPLY
+  APPLY
+  CONSIDER
+  SKIP
+}
+
+enum ConfidenceTier {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum LegitimacySignal {
+  ACTIVE
+  SUSPICIOUS
+  LIKELY_GHOST
+}
+
+enum LedgerEntryType {
+  TOPUP
+  HOLD
+  CONSUME
+  REFUND
+  ADJUSTMENT
+  SIGNUP_GRANT
+  PLAN_ALLOWANCE
+  TOP_UP_PURCHASE
+  AI_USAGE_HOLD
+  AI_USAGE_CONSUME
+  AI_USAGE_REFUND
+  ADMIN_ADJUSTMENT
+}
+
+enum ReservationStatus {
+  ACTIVE
+  COMMITTED
+  CONSUMED
+  RELEASED
+  EXPIRED
+}
+
+enum AiTaskType {
+  CV_PARSING
+  CV_ANALYSIS
+  JOB_ANALYSIS
+  COVER_LETTER
+}
+
+enum AiExecutionStatus {
+  SUCCESS
+  FAILED
+  TIMEOUT
+  RATE_LIMITED
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  EXPIRED
+}
+
+enum InvoiceStatus {
+  PENDING
+  PAID
+  FAILED
+  EXPIRED
+}
+
+enum ApplicationStage {
+  SAVED
+  APPLIED
+  SCREENING
+  INTERVIEW
+  OFFER
+  REJECTED
+}
+
+// ==========================================
+// DOMAIN 1: IDENTITY, AUTH & USERS
+// ==========================================
+
+model User {
+  id              String      @id @default(uuid())
+  email           String      @unique @db.VarChar(255)
+  fullName        String      @map("full_name") @db.VarChar(150)
+  role            UserRole    @default(CANDIDATE)
+  status          UserStatus  @default(PENDING_VERIFICATION)
+  avatarUrl       String?     @map("avatar_url")
+  emailVerifiedAt DateTime?   @map("email_verified_at") @db.Timestamptz()
+  lastLoginAt     DateTime?   @map("last_login_at") @db.Timestamptz()
+  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz()
+  deletedAt       DateTime?   @map("deleted_at") @db.Timestamptz()
+
+  identity                UserIdentity?
+  refreshTokens           RefreshToken[]
+  emailVerifications      EmailVerification[]
+  profile                 Profile?
+  creditAccount           CreditAccount?
+  resumes                 Resume[]
+  resumeExports           ResumeExport[]
+  rawCvDocuments          RawCvDocument[]
+  cvAtsAuditReports       CvAtsAuditReport[]
+  jobAnalysisEvaluations  JobAnalysisEvaluation[]
+  coverLetters            CoverLetter[]
+  subscriptions           Subscription[]
+  invoices                PaymentInvoice[]
+  aiUsageTelemetries      AiUsageTelemetry[]
+  auditLogs               AuditLog[]              @relation("ActorAuditLogs")
+  notifications           Notification[]
+  jobApplications         JobApplication[]
+
+  @@index([status, deletedAt])
+  @@index([role])
+  @@map("users")
+}
+
+model UserIdentity {
+  id                String       @id @default(uuid())
+  userId            String       @unique @map("user_id")
+  provider          AuthProvider @default(LOCAL)
+  providerId        String?      @map("provider_id") @db.VarChar(255)
+  passwordHash      String       @map("password_hash") @db.VarChar(255)
+  passwordSalt      String?      @map("password_salt") @db.VarChar(64)
+  failedAttempts    Int          @default(0) @map("failed_login_attempts")
+  lockoutUntil      DateTime?    @map("lockout_until") @db.Timestamptz()
+  passwordUpdatedAt DateTime     @default(now()) @map("password_updated_at") @db.Timestamptz()
+  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt         DateTime     @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([provider, providerId])
+  @@map("user_identities")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  tokenHash String   @unique @map("token_hash") @db.VarChar(64)
+  familyId  String   @map("family_id")
+  isRevoked Boolean  @default(false) @map("is_revoked")
+  expiresAt DateTime @map("expires_at") @db.Timestamptz()
+  ipAddress String?  @map("ip_address") @db.VarChar(45)
+  userAgent String?  @map("user_agent")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([familyId])
+  @@index([userId, expiresAt, isRevoked])
+  @@map("auth_refresh_tokens")
+}
+
+model EmailVerification {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  tokenHash String   @unique @map("token_hash") @db.VarChar(64)
+  isUsed    Boolean  @default(false) @map("is_used")
+  expiresAt DateTime @map("expires_at") @db.Timestamptz()
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt, isUsed])
+  @@map("email_verifications")
+}
+
+model RolePermission {
+  id          String   @id @default(uuid())
+  role        UserRole
+  permission  String   @db.VarChar(100)
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  @@unique([role, permission])
+  @@map("role_permissions")
+}
+
+// ==========================================
+// DOMAIN 2: PROFILE & STORY PROVENANCE VAULT
+// ==========================================
+
+model Profile {
+  id              String   @id @default(uuid())
+  userId          String   @unique @map("user_id")
+  headline        String?  @db.VarChar(200)
+  summary         String?
+  phone           String?  @db.VarChar(30)
+  locationCity    String?  @map("location_city") @db.VarChar(100)
+  locationCountry String?  @map("location_country") @db.VarChar(100)
+  linkedinUrl     String?  @map("linkedin_url")
+  githubUrl       String?  @map("github_url")
+  portfolioUrl    String?  @map("portfolio_url")
+  desiredRoles    String[] @default([]) @map("desired_roles")
+  targetSalaryMin Decimal? @map("target_salary_min") @db.Decimal(15, 2)
+  targetSalaryMax Decimal? @map("target_salary_max") @db.Decimal(15, 2)
+  currency        String   @default("IDR") @db.VarChar(3)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workExperiences WorkExperience[]
+  educations      Education[]
+  skills          Skill[]
+  starStories     StarStory[]
+
+  @@map("career_profiles")
+}
+
+model WorkExperience {
+  id             String         @id @default(uuid())
+  profileId      String         @map("profile_id")
+  companyName    String         @map("company_name") @db.VarChar(150)
+  jobTitle       String         @map("job_title") @db.VarChar(150)
+  employmentType EmploymentType @default(FULL_TIME) @map("employment_type")
+  location       String?        @db.VarChar(100)
+  isCurrent      Boolean        @default(false) @map("is_current")
+  startDate      DateTime       @map("start_date") @db.Date
+  endDate        DateTime?      @map("end_date") @db.Date
+  description    String?
+  skillsUsed     String[]       @default([]) @map("skills_used")
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz()
+
+  profile     Profile     @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  starStories StarStory[]
+
+  @@index([profileId])
+  @@map("profile_experiences")
+}
+
+model Education {
+  id           String    @id @default(uuid())
+  profileId    String    @map("profile_id")
+  institution  String    @db.VarChar(150)
+  degree       String    @db.VarChar(100)
+  fieldOfStudy String    @map("field_of_study") @db.VarChar(100)
+  gpa          Decimal?  @db.Decimal(3, 2)
+  maxGpa       Decimal?  @default(4.00) @map("max_gpa") @db.Decimal(3, 2)
+  startDate    DateTime  @map("start_date") @db.Date
+  endDate      DateTime? @map("end_date") @db.Date
+  activities   String?
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId])
+  @@map("profile_educations")
+}
+
+model Skill {
+  id                String            @id @default(uuid())
+  profileId         String            @map("profile_id")
+  name              String            @db.VarChar(100)
+  category          SkillCategory     @default(TECHNICAL)
+  proficiencyLevel  ProficiencyLevel? @map("proficiency_level")
+  yearsOfExperience Decimal?          @map("years_of_experience") @db.Decimal(3, 1)
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz()
+
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, name])
+  @@index([profileId])
+  @@map("profile_skills")
+}
+
+// Single Source of Truth untuk Anti-Fabrikasi Fakta Karier
+model StarStory {
+  id                     String          @id @default(uuid())
+  profileId              String          @map("profile_id")
+  title                  String          @db.VarChar(200)
+  situation              String
+  task                   String
+  action                 String
+  result                 String
+  reflection             String?
+  verifiedMetrics        Json            @default("[]") @map("verified_metrics")
+  associatedExperienceId String?         @map("associated_experience_id")
+  createdAt              DateTime        @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt              DateTime        @updatedAt @map("updated_at") @db.Timestamptz()
+
+  profile              Profile             @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  associatedExperience WorkExperience?     @relation(fields: [associatedExperienceId], references: [id], onDelete: SetNull)
+  tags                 StoryTag[]
+  resumeBulletPoints   ResumeBulletPoint[]
+
+  @@index([profileId])
+  @@index([associatedExperienceId])
+  @@map("profile_stories")
+}
+
+model StoryTag {
+  id        String   @id @default(uuid())
+  storyId   String   @map("story_id")
+  name      String   @db.VarChar(50)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  story StarStory @relation(fields: [storyId], references: [id], onDelete: Cascade)
+
+  @@unique([storyId, name])
+  @@index([storyId])
+  @@map("story_tags")
+}
+
+// ==========================================
+// DOMAIN 3: RESUMES & ATS BUILDER
+// ==========================================
+
+model Resume {
+  id                 String       @id @default(uuid())
+  userId             String       @map("user_id")
+  title              String       @db.VarChar(150)
+  targetRole         String?      @map("target_role") @db.VarChar(150)
+  templateIdentifier String       @default("modern_ats_standard") @map("template_identifier") @db.VarChar(100)
+  status             ResumeStatus @default(DRAFT)
+  primaryLanguage    String       @default("en") @map("primary_language") @db.VarChar(10)
+  customCss          String?      @map("custom_css")
+  metadata           Json         @default("{}")
+  createdAt          DateTime     @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt          DateTime     @updatedAt @map("updated_at") @db.Timestamptz()
+  deletedAt          DateTime?    @map("deleted_at") @db.Timestamptz()
+
+  user                   User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sections               ResumeSection[]
+  jobAnalysisEvaluations JobAnalysisEvaluation[]
+  exports                ResumeExport[]
+  jobApplications        JobApplication[]
+
+  @@index([userId, status])
+  @@map("resumes")
+}
+
+model ResumeSection {
+  id           String   @id @default(uuid())
+  resumeId     String   @map("resume_id")
+  sectionType  String   @map("section_type") @db.VarChar(50)
+  displayTitle String   @map("display_title") @db.VarChar(100)
+  orderIndex   Int      @default(0) @map("order_index")
+  isVisible    Boolean  @default(true) @map("is_visible")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  resume       Resume              @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+  bulletPoints ResumeBulletPoint[]
+
+  @@unique([resumeId, orderIndex])
+  @@index([resumeId])
+  @@map("resume_sections")
+}
+
+model ResumeBulletPoint {
+  id                String   @id @default(uuid())
+  sectionId         String   @map("section_id")
+  primaryText       String   @map("primary_text") @db.VarChar(255)
+  secondaryText     String?  @map("secondary_text") @db.VarChar(255)
+  tertiaryText      String?  @map("tertiary_text") @db.VarChar(100)
+  dateRangeText     String?  @map("date_range_text") @db.VarChar(100)
+  bulletPoints      Json     @default("[]") @map("bullet_points")
+  provenanceStoryId String?  @map("provenance_story_id")
+  orderIndex        Int      @default(0) @map("order_index")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  section         ResumeSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  provenanceStory StarStory?    @relation(fields: [provenanceStoryId], references: [id], onDelete: SetNull)
+
+  @@index([sectionId])
+  @@index([provenanceStoryId])
+  @@map("resume_bullet_points")
+}
+
+model ResumeExport {
+  id               String   @id @default(uuid())
+  resumeId         String   @map("resume_id")
+  userId           String   @map("user_id")
+  exportFormat     String   @map("export_format") @db.VarChar(10)
+  storagePath      String   @map("storage_path")
+  fileSizeBytes    Int      @map("file_size_bytes")
+  renderDurationMs Int?     @map("render_duration_ms")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  resume Resume @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([resumeId])
+  @@index([userId])
+  @@map("resume_exports")
+}
+
+// ==========================================
+// DOMAIN 4: CV UPLOAD & ATS AUDIT ENGINE
+// ==========================================
+
+model RawCvDocument {
+  id               String         @id @default(uuid())
+  userId           String         @map("user_id")
+  originalFilename String         @map("original_filename") @db.VarChar(255)
+  storageBucket    String         @map("storage_bucket") @db.VarChar(100)
+  storageKey       String         @map("storage_key")
+  mimeType         String         @map("mime_type") @db.VarChar(100)
+  fileSizeBytes    Int            @map("file_size_bytes")
+  fileHashSha256   String         @map("file_hash_sha256") @db.VarChar(64)
+  status           CvUploadStatus @default(UPLOADED)
+  errorMessage     String?        @map("error_message")
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt        DateTime       @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user                   User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parsedData             ParsedCvData?
+  auditReports           CvAtsAuditReport[]
+  jobAnalysisEvaluations JobAnalysisEvaluation[]
+
+  @@index([userId, status])
+  @@map("raw_cv_documents")
+}
+
+model ParsedCvData {
+  id                 String   @id @default(uuid())
+  rawCvDocumentId    String   @unique @map("raw_cv_document_id")
+  rawText            String   @map("raw_text")
+  structuredJson     Json     @map("structured_json")
+  parsingLatencyMs   Int?     @map("parsing_latency_ms")
+  parserModelVersion String?  @map("parser_model_version") @db.VarChar(50)
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  rawCvDocument RawCvDocument @relation(fields: [rawCvDocumentId], references: [id], onDelete: Cascade)
+
+  @@map("parsed_cv_data")
+}
+
+model CvAtsAuditReport {
+  id                   String   @id @default(uuid())
+  rawCvDocumentId      String   @map("raw_cv_document_id")
+  userId               String   @map("user_id")
+  atsReadabilityScore  Decimal  @map("ats_readability_score") @db.Decimal(5, 2)
+  impactScore          Decimal  @map("impact_score") @db.Decimal(5, 2)
+  brevityScore         Decimal  @map("brevity_score") @db.Decimal(5, 2)
+  overallScore         Decimal  @map("overall_score") @db.Decimal(5, 2)
+  atsFormattingIssues  Json     @default("[]") @map("ats_formatting_issues")
+  strengths            Json     @default("[]")
+  criticalImprovements Json     @default("[]") @map("critical_improvements")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  rawCvDocument RawCvDocument @relation(fields: [rawCvDocumentId], references: [id], onDelete: Cascade)
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([rawCvDocumentId])
+  @@map("cv_ats_audit_reports")
+}
+
+// ==========================================
+// DOMAIN 5: JOB ANALYSIS ENGINE
+// ==========================================
+
+model JobDescription {
+  id                String   @id @default(uuid())
+  sourceUrl         String?  @map("source_url")
+  companyName       String   @map("company_name") @db.VarChar(150)
+  jobTitle          String   @map("job_title") @db.VarChar(150)
+  location          String?  @db.VarChar(150)
+  isRemote          Boolean  @default(false) @map("is_remote")
+  employmentType    String?  @map("employment_type") @db.VarChar(50)
+  salaryRawText     String?  @map("salary_raw_text") @db.VarChar(100)
+  salaryMin         Decimal? @map("salary_min") @db.Decimal(15, 2)
+  salaryMax         Decimal? @map("salary_max") @db.Decimal(15, 2)
+  currency          String?  @db.VarChar(3)
+  rawDescription    String   @map("raw_description")
+  contentHashSha256 String   @unique @map("content_hash_sha256") @db.VarChar(64)
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  evaluations JobAnalysisEvaluation[]
+
+  @@index([contentHashSha256])
+  @@map("job_descriptions")
+}
+
+model JobAnalysisEvaluation {
+  id                      String           @id @default(uuid())
+  userId                  String           @map("user_id")
+  jobDescriptionId        String           @map("job_description_id")
+  resumeId                String?          @map("resume_id")
+  rawCvDocumentId         String?          @map("raw_cv_document_id")
+  globalScore             Decimal          @map("global_score") @db.Decimal(3, 1)
+  finalDecision           MatchDecision    @map("final_decision")
+  confidence              ConfidenceTier   @default(MEDIUM)
+  summaryVerdict          String           @map("summary_verdict")
+  cvMatchScore            Decimal          @map("cv_match_score") @db.Decimal(3, 1)
+  roleAlignmentScore      Decimal          @map("role_alignment_score") @db.Decimal(3, 1)
+  compScore               Decimal?         @map("comp_score") @db.Decimal(3, 1)
+  cultureScore            Decimal?         @map("culture_score") @db.Decimal(3, 1)
+  redFlagPenalty          Decimal?         @default(0.0) @map("red_flag_penalty") @db.Decimal(3, 1)
+  missingCriticalSkills   Json             @default("[]") @map("missing_critical_skills")
+  matchedSkills           Json             @default("[]") @map("matched_skills")
+  hardBlockers            Json             @default("[]") @map("hard_blockers")
+  postingLegitimacySignal LegitimacySignal @default(ACTIVE) @map("posting_legitimacy_signal")
+  fullReportMarkdown      String?          @map("full_report_markdown")
+  promptVersion           String           @map("prompt_version") @db.VarChar(50)
+  createdAt               DateTime         @default(now()) @map("created_at") @db.Timestamptz()
+
+  user             User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobDescription   JobDescription       @relation(fields: [jobDescriptionId], references: [id], onDelete: Cascade)
+  resume           Resume?              @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+  rawCvDocument    RawCvDocument?       @relation(fields: [rawCvDocumentId], references: [id], onDelete: SetNull)
+  breakdown        JobMatchBreakdown?
+  legitimacySignal JobLegitimacySignal?
+  coverLetters     CoverLetter[]
+  jobApplications  JobApplication[]
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([finalDecision])
+  @@index([jobDescriptionId])
+  @@map("job_analysis_evaluations")
+}
+
+model JobMatchBreakdown {
+  id                         String   @id @default(uuid())
+  evaluationId               String   @unique @map("evaluation_id")
+  skillsMatchPercentage      Decimal  @map("skills_match_percentage") @db.Decimal(5, 2)
+  experienceMatchPercentage  Decimal  @map("experience_match_percentage") @db.Decimal(5, 2)
+  educationMatchPercentage   Decimal  @map("education_match_percentage") @db.Decimal(5, 2)
+  detailsJson                Json     @default("{}") @map("details_json")
+  createdAt                  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  evaluation JobAnalysisEvaluation @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+
+  @@map("job_match_breakdowns")
+}
+
+model JobLegitimacySignal {
+  id               String           @id @default(uuid())
+  evaluationId     String           @unique @map("evaluation_id")
+  signal           LegitimacySignal @default(ACTIVE)
+  riskScore        Decimal          @default(0.0) @map("risk_score") @db.Decimal(3, 2)
+  indicators       Json             @default("[]")
+  ghostJobRiskLevel String          @default("LOW") @map("ghost_job_risk_level") @db.VarChar(30)
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz()
+
+  evaluation JobAnalysisEvaluation @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+
+  @@map("job_legitimacy_signals")
+}
+
+// ==========================================
+// DOMAIN 6: COVER LETTERS
+// ==========================================
+
+model CoverLetter {
+  id                        String   @id @default(uuid())
+  userId                    String   @map("user_id")
+  jobAnalysisEvaluationId   String?  @map("job_analysis_evaluation_id")
+  title                     String   @db.VarChar(150)
+  recipientName             String?  @map("recipient_name") @db.VarChar(100)
+  recipientTitle            String?  @map("recipient_title") @db.VarChar(100)
+  companyName               String   @map("company_name") @db.VarChar(150)
+  angleWhyCompany           String?  @map("angle_why_company")
+  angleProblemSolving       String?  @map("angle_problem_solving")
+  angleUniqueApproach       String?  @map("angle_unique_approach")
+  toneStyle                 String?  @default("PROFESSIONAL_CONFIDENT") @map("tone_style") @db.VarChar(50)
+  contentBody               String   @map("content_body")
+  createdAt                 DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt                 DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user                  User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobAnalysisEvaluation JobAnalysisEvaluation? @relation(fields: [jobAnalysisEvaluationId], references: [id], onDelete: SetNull)
+  sections              CoverLetterSection[]
+  jobApplications       JobApplication[]
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("cover_letters")
+}
+
+model CoverLetterSection {
+  id            String   @id @default(uuid())
+  coverLetterId String   @map("cover_letter_id")
+  sectionType   String   @map("section_type") @db.VarChar(50)
+  heading       String?  @db.VarChar(150)
+  bodyText      String   @map("body_text")
+  orderIndex    Int      @default(0) @map("order_index")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  coverLetter CoverLetter @relation(fields: [coverLetterId], references: [id], onDelete: Cascade)
+
+  @@unique([coverLetterId, orderIndex])
+  @@index([coverLetterId])
+  @@map("cover_letter_sections")
+}
+
+// ==========================================
+// DOMAIN 7: FINANCIAL CREDIT LEDGER & HOLDS
+// ==========================================
+
+model CreditAccount {
+  id              String   @id @default(uuid())
+  userId          String   @unique @map("user_id")
+  balance         Int      @default(0)
+  reservedBalance Int      @default(0) @map("reserved_balance")
+  version         Int      @default(1)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user             User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ledgerEntries    CreditLedgerEntry[]
+  reservationHolds CreditReservationHold[]
+
+  @@map("credit_accounts")
+}
+
+// STRICT APPEND-ONLY DOUBLE-ENTRY STYLE LEDGER
+model CreditLedgerEntry {
+  id             String          @id @default(uuid())
+  accountId      String          @map("account_id")
+  amount         Int
+  balanceAfter   Int             @map("balance_after")
+  entryType      LedgerEntryType @map("entry_type")
+  idempotencyKey String          @unique @map("idempotency_key") @db.VarChar(100)
+  referenceType  String          @map("reference_type") @db.VarChar(50)
+  referenceId    String?         @map("reference_id")
+  description    String?
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz()
+
+  account            CreditAccount      @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  aiUsageTelemetries AiUsageTelemetry[]
+
+  @@unique([accountId, idempotencyKey])
+  @@index([accountId, createdAt(sort: Desc)])
+  @@map("credit_ledger_entries")
+}
+
+// 2-PHASE HOLD-AND-CONSUME
+model CreditReservationHold {
+  id             String            @id @default(uuid())
+  accountId      String            @map("account_id")
+  amount         Int
+  idempotencyKey String            @unique @map("idempotency_key") @db.VarChar(100)
+  status         ReservationStatus @default(ACTIVE)
+  taskType       String?           @map("task_type") @db.VarChar(50)
+  referenceId    String?           @map("reference_id")
+  reason         String?
+  expiresAt      DateTime          @map("expires_at") @db.Timestamptz()
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz()
+
+  account CreditAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@index([accountId, status])
+  @@map("credit_reservation_holds")
+}
+
+// ==========================================
+// DOMAIN 8: AI OBSERVABILITY & TELEMETRY
+// ==========================================
+
+model AiUsageTelemetry {
+  id             String            @id @default(uuid())
+  userId         String            @map("user_id")
+  taskType       AiTaskType        @map("task_type")
+  provider       String            @db.VarChar(50)
+  modelName      String            @map("model_name") @db.VarChar(100)
+  promptVersion  String            @map("prompt_version") @db.VarChar(50)
+  inputTokens    Int               @default(0) @map("input_tokens")
+  outputTokens   Int               @default(0) @map("output_tokens")
+  totalTokens    Int               @default(0) @map("total_tokens")
+  costUsd        Decimal           @default(0.000000) @map("cost_usd") @db.Decimal(10, 6)
+  latencyMs      Int               @map("latency_ms")
+  status         AiExecutionStatus
+  errorCode      String?           @map("error_code") @db.VarChar(50)
+  idempotencyKey String?           @unique @map("idempotency_key") @db.VarChar(100)
+  creditLedgerId String?           @map("credit_ledger_id")
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz()
+
+  user         User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  creditLedger CreditLedgerEntry? @relation(fields: [creditLedgerId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([provider, modelName])
+  @@map("ai_usage_telemetries")
+}
+
+model AiPromptVersion {
+  id           String     @id @default(uuid())
+  taskType     AiTaskType @map("task_type")
+  version      String     @db.VarChar(50)
+  systemPrompt String     @map("system_prompt")
+  userTemplate String     @map("user_template")
+  modelConfig  Json       @default("{}") @map("model_config")
+  isActive     Boolean    @default(true) @map("is_active")
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@unique([taskType, version])
+  @@map("ai_prompt_versions")
+}
+
+model ModelCostCard {
+  id                   String   @id @default(uuid())
+  provider             String   @db.VarChar(50)
+  modelName            String   @map("model_name") @db.VarChar(100)
+  costPer1kInputToken  Decimal  @map("cost_per_1k_input_token") @db.Decimal(10, 6)
+  costPer1kOutputToken Decimal  @map("cost_per_1k_output_token") @db.Decimal(10, 6)
+  contextWindowTokens  Int      @default(128000) @map("context_window_tokens")
+  isActive             Boolean  @default(true) @map("is_active")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@unique([provider, modelName])
+  @@map("model_cost_cards")
+}
+
+// ==========================================
+// DOMAIN 9: BILLING, SUBSCRIPTIONS & INVOICES
+// ==========================================
+
+model SubscriptionPlan {
+  id                String   @id @default(uuid())
+  code              String   @unique @db.VarChar(50)
+  name              String   @db.VarChar(100)
+  price             Decimal  @default(0) @db.Decimal(15, 2)
+  currency          String   @default("IDR") @db.VarChar(3)
+  billingPeriodDays Int      @map("billing_period_days")
+  monthlyCredits    Int      @default(0) @map("monthly_credits")
+  features          Json     @default("{}")
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  subscriptions Subscription[]
+
+  @@map("subscription_plans")
+}
+
+model Subscription {
+  id                     String             @id @default(uuid())
+  userId                 String             @map("user_id")
+  planId                 String             @map("plan_id")
+  status                 SubscriptionStatus @default(ACTIVE)
+  currentPeriodStart     DateTime           @map("current_period_start") @db.Timestamptz()
+  currentPeriodEnd       DateTime           @map("current_period_end") @db.Timestamptz()
+  cancelAtPeriodEnd      Boolean            @default(false) @map("cancel_at_period_end")
+  externalSubscriptionId String?            @map("external_subscription_id") @db.VarChar(150)
+  createdAt              DateTime           @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt              DateTime           @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user     User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  plan     SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+  invoices PaymentInvoice[]
+
+  @@index([userId, status])
+  @@map("subscriptions")
+}
+
+model PaymentInvoice {
+  id             String        @id @default(uuid())
+  userId         String        @map("user_id")
+  subscriptionId String?       @map("subscription_id")
+  invoiceNumber  String        @unique @map("invoice_number") @db.VarChar(100)
+  amount         Decimal       @db.Decimal(15, 2)
+  currency       String        @default("IDR") @db.VarChar(3)
+  status         InvoiceStatus @default(PENDING)
+  paymentMethod  String?       @map("payment_method") @db.VarChar(50)
+  paidAt         DateTime?     @map("paid_at") @db.Timestamptz()
+  expiresAt      DateTime      @map("expires_at") @db.Timestamptz()
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@map("payment_invoices")
+}
+
+model WebhookEvent {
+  id              String    @id @default(uuid())
+  provider        String    @db.VarChar(50)
+  eventId         String    @unique @map("event_id") @db.VarChar(150)
+  eventType       String    @map("event_type") @db.VarChar(100)
+  payload         Json
+  isProcessed     Boolean   @default(false) @map("is_processed")
+  processedAt     DateTime? @map("processed_at") @db.Timestamptz()
+  processingError String?   @map("processing_error")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  @@index([isProcessed])
+  @@map("payment_webhook_events")
+}
+
+// ==========================================
+// DOMAIN 10: SECURITY AUDIT TRAIL & NOTIFICATIONS
+// ==========================================
+
+model AuditLog {
+  id           String    @id @default(uuid())
+  actorUserId  String?   @map("actor_user_id")
+  actorRole    UserRole? @map("actor_role")
+  action       String    @db.VarChar(100)
+  targetEntity String    @map("target_entity") @db.VarChar(100)
+  targetId     String?   @map("target_id")
+  ipAddress    String?   @map("ip_address") @db.VarChar(45)
+  userAgent    String?   @map("user_agent")
+  oldState     Json?     @map("old_state")
+  newState     Json?     @map("new_state")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  actor User? @relation("ActorAuditLogs", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([actorUserId, createdAt(sort: Desc)])
+  @@index([action, createdAt(sort: Desc)])
+  @@map("audit_logs")
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  title     String   @db.VarChar(150)
+  message   String
+  type      String   @default("INFO") @db.VarChar(50)
+  isRead    Boolean  @default(false) @map("is_read")
+  linkUrl   String?  @map("link_url")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+// ==========================================
+// DOMAIN 11: APPLICATION TRACKER (KANBAN)
+// ==========================================
+
+model JobApplication {
+  id                      String           @id @default(uuid())
+  userId                  String           @map("user_id")
+  jobAnalysisEvaluationId String?          @map("job_analysis_evaluation_id")
+  resumeId                String?          @map("resume_id")
+  coverLetterId           String?          @map("cover_letter_id")
+  company                 String           @db.VarChar(150)
+  position                String           @db.VarChar(150)
+  location                String           @default("Indonesia") @db.VarChar(150)
+  salaryRange             String?          @map("salary_range") @db.VarChar(100)
+  matchScore              Decimal          @default(4.0) @map("match_score") @db.Decimal(3, 1)
+  decision                String           @default("Apply") @db.VarChar(50)
+  stage                   ApplicationStage @default(SAVED)
+  appliedDate             String?          @map("applied_date") @db.VarChar(30)
+  interviewDate           String?          @map("interview_date") @db.VarChar(100)
+  deadlineDate            String?          @map("deadline_date") @db.VarChar(30)
+  linkedResumeVersion     String?          @map("linked_resume_version") @db.VarChar(150)
+  linkedCoverLetter       Boolean          @default(false) @map("linked_cover_letter")
+  notes                   String?
+  portalUrl               String?          @map("portal_url")
+  createdAt               DateTime         @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt               DateTime         @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user                  User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobAnalysisEvaluation JobAnalysisEvaluation? @relation(fields: [jobAnalysisEvaluationId], references: [id], onDelete: SetNull)
+  resume                Resume?                @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+  coverLetter           CoverLetter?           @relation(fields: [coverLetterId], references: [id], onDelete: SetNull)
+
+  @@index([userId, stage, updatedAt(sort: Desc)])
+  @@map("job_applications")
+}
