@@ -46,4 +46,4 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "const port = process.env.PORT || 3000; fetch('http://localhost:' + port + '/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
-CMD ["sh", "-c", "if [ \"$PRISMA_AUTO_PUSH\" = \"true\" ]; then /opt/prisma-cli/node_modules/.bin/prisma db push --skip-generate; fi && exec node dist/src/main.js"]
+CMD ["sh", "-c", "if [ \"$PRISMA_AUTO_PUSH\" = \"true\" ]; then DATABASE_URL=\"${DATABASE_URL_UNPOOLED:-$DATABASE_URL}\" /opt/prisma-cli/node_modules/.bin/prisma db push --skip-generate; fi && exec node dist/src/main.js"]
