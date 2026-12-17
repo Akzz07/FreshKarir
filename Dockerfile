@@ -9,9 +9,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-cert
   && rm -rf /var/lib/apt/lists/*
 
 COPY package*.json ./
-RUN npm ci
-
 COPY prisma ./prisma/
+RUN npm ci
 RUN npx prisma generate
 
 COPY tsconfig*.json nest-cli.json ./

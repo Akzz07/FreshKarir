@@ -19,7 +19,7 @@ import { ApplicationsModule } from './modules/applications/applications.module';
 
 @Module({
   imports: [
-    ScheduleModule.forRoot(),
+    ...(process.env.VERCEL ? [] : [ScheduleModule.forRoot()]),
     AppConfigModule,
     PrismaModule,
     AuthModule,

@@ -12,8 +12,8 @@ import {
 } from '@nestjs/common';
 import { Profile, WorkExperience, Education, Skill, StarStory } from '@prisma/client';
 import { CareerProfileService, FullProfile } from './career-profile.service';
-import { JwtAuthGuard } from '@common/guards/jwt-auth.guard';
-import { CurrentUser } from '@common/decorators/current-user.decorator';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { CreateExperienceDto } from './dto/create-experience.dto';
 import { CreateEducationDto } from './dto/create-education.dto';

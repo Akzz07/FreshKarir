@@ -14,8 +14,8 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { RawCvDocument, CvAtsAuditReport } from '@prisma/client';
 import { CvAnalysisService, ExtractProfileFromCvResult } from './cv-analysis.service';
-import { JwtAuthGuard } from '@common/guards/jwt-auth.guard';
-import { CurrentUser } from '@common/decorators/current-user.decorator';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuditCvDto, ExtractProfileFromCvDto, MockUploadCvDto } from './dto/cv-analysis.dto';
 
 @Controller('cv')

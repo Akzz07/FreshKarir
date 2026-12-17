@@ -11,8 +11,8 @@ import {
 } from '@nestjs/common';
 import { JobAnalysisEvaluation } from '@prisma/client';
 import { JobAnalysisService, JobRadarFeedResult } from './job-analysis.service';
-import { JwtAuthGuard } from '@common/guards/jwt-auth.guard';
-import { CurrentUser } from '@common/decorators/current-user.decorator';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AnalyzeJobDto } from './dto/analyze-job.dto';
 import { JobRadarQueryDto } from './dto/job-radar-query.dto';
 import { VerifyJobLivenessDto } from './dto/verify-job-liveness.dto';

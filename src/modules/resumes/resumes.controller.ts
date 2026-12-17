@@ -11,8 +11,8 @@ import {
 } from '@nestjs/common';
 import { Resume, ResumeExport } from '@prisma/client';
 import { ResumesService } from './resumes.service';
-import { JwtAuthGuard } from '@common/guards/jwt-auth.guard';
-import { CurrentUser } from '@common/decorators/current-user.decorator';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import {
   CreateResumeDto,
   ReorderSectionsDto,

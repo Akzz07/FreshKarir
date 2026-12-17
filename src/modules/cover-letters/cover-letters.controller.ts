@@ -12,8 +12,8 @@ import {
 } from '@nestjs/common';
 import { CoverLetter } from '@prisma/client';
 import { CoverLettersService } from './cover-letters.service';
-import { JwtAuthGuard } from '@common/guards/jwt-auth.guard';
-import { CurrentUser } from '@common/decorators/current-user.decorator';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { GenerateCoverLetterDto, UpdateCoverLetterDto } from './dto/cover-letters.dto';
 
 @Controller('cover-letters')
